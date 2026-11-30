@@ -5,12 +5,14 @@ import {
   Plus,
   RotateCcw,
   Settings2,
+  Split,
   Trash2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import type { GraphElement, GraphFunction } from '../types/board';
 import { compileMathExpression } from '../utils/mathEval';
+import { splitMathFunctionExpression } from '../utils/splitExpressions';
 import { createId } from '../utils/storage';
 
 interface GraphWidgetProps {
@@ -21,7 +23,7 @@ interface GraphWidgetProps {
 
 const PLOT_COLORS = ['#2563eb', '#dc2626', '#059669', '#9333ea', '#ea580c', '#0891b2'];
 
-export const GraphWidget: React.FC<GraphWidgetProps> = ({
+export const GraphWidget: React.FC<GraphWidgetProps> = React.memo(({
   element,
   interactive,
   onUpdate,
@@ -36,8 +38,9 @@ export const GraphWidget: React.FC<GraphWidgetProps> = ({
 
   const compiled = useMemo(() => {
     return functions.map((f) => {
+      const splitParts = splitMathFunctionExpression(f.expression);
       const { fn, error } = compileMathExpression(f.expression);
-      return { ...f, fn, error };
+      return { ...f, fn, error, splitParts };
     });
   }, [functions]);
 
@@ -334,11 +337,64 @@ export const GraphWidget: React.FC<GraphWidgetProps> = ({
                     aria-label={`Выражение функции ${idx + 1}`}
                     value={fnItem.expression}
                     onChange={(e) => updateFn(fnItem.id, { expression: e.target.value })}
-                    placeholder="x^2 - 4*x + 3"
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        fnItem.splitParts.length >= 2 &&
+                        (fnItem.expression.includes(';') || fnItem.expression.includes('='))
+                      ) {
+                        e.preventDefault();
+                        const newRows: GraphFunction[] = fnItem.splitParts.map((part, pIdx) => ({
+                          id: pIdx === 0 ? fnItem.id : createId('fn'),
+                          expression: part,
+                          color:
+                            pIdx === 0
+                              ? fnItem.color
+                              : PLOT_COLORS[(functions.length + pIdx - 1) % PLOT_COLORS.length],
+                          visible: true,
+                        }));
+                        const nextFns = functions.flatMap((f) => (f.id === fnItem.id ? newRows : [f]));
+                        onUpdate({
+                          ...element,
+                          height: Math.max(element.height, 360 + nextFns.length * 28),
+                          functions: nextFns,
+                        });
+                      }
+                    }}
+                    placeholder="x^2 - 4*x + 3 или x^2 = 2*x + 3"
                     className={`h-7 min-w-0 flex-1 rounded border bg-white px-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 ${
-                      fnItem.error ? 'border-rose-400' : 'border-slate-300'
+                      fnItem.error && fnItem.splitParts.length < 2
+                        ? 'border-rose-400'
+                        : 'border-slate-300'
                     }`}
                   />
+                  {fnItem.splitParts.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newRows: GraphFunction[] = fnItem.splitParts.map((part, pIdx) => ({
+                          id: pIdx === 0 ? fnItem.id : createId('fn'),
+                          expression: part,
+                          color:
+                            pIdx === 0
+                              ? fnItem.color
+                              : PLOT_COLORS[(functions.length + pIdx - 1) % PLOT_COLORS.length],
+                          visible: true,
+                        }));
+                        const nextFns = functions.flatMap((f) => (f.id === fnItem.id ? newRows : [f]));
+                        onUpdate({
+                          ...element,
+                          height: Math.max(element.height, 360 + nextFns.length * 28),
+                          functions: nextFns,
+                        });
+                      }}
+                      title={`Разделить на ${fnItem.splitParts.length} выражений`}
+                      aria-label={`Разделить функцию ${idx + 1} на выражения`}
+                      className="flex h-6 w-6 items-center justify-center rounded text-sky-600 hover:bg-sky-100"
+                    >
+                      <Split className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => updateFn(fnItem.id, { visible: !fnItem.visible })}
@@ -362,7 +418,10 @@ export const GraphWidget: React.FC<GraphWidgetProps> = ({
                 </div>
                 {fnItem.error && (
                   <div className="pl-8 text-[10px] font-medium text-rose-600">
-                    {fnItem.error}
+                    {fnItem.splitParts.length >= 2 &&
+                    (fnItem.expression.includes('=') || fnItem.expression.includes(';'))
+                      ? 'Нажмите значок разделения справа (или Enter), чтобы разделить на отдельные графики'
+                      : fnItem.error}
                   </div>
                 )}
               </div>
@@ -388,4 +447,4 @@ export const GraphWidget: React.FC<GraphWidgetProps> = ({
       )}
     </div>
   );
-};
+});

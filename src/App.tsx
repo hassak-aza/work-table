@@ -82,7 +82,18 @@ import {
   renderPdfPageHighRes,
   type LoadedPdfHandle,
 } from './utils/pdfUtils';
-import { matchCtrlShortcut } from './utils/shortcuts';
+import { matchCtrlShortcut, matchSingleKeyShortcut } from './utils/shortcuts';
+import { splitLatexExpressions } from './utils/splitExpressions';
+
+function estimateFormulaSize(latex: string, fontSize: number): { width: number; height: number } {
+  const isMultiline = /\\\\|\\begin\{/.test(latex);
+  const width = Math.round(Math.min(640, Math.max(160, latex.length * (fontSize * 0.36) + 84)));
+  const height = Math.max(
+    isMultiline ? 120 : 64,
+    Math.round(fontSize * (isMultiline ? 4.4 : 2.7))
+  );
+  return { width, height };
+}
 
 const MAX_HISTORY = 60;
 
@@ -99,6 +110,8 @@ type InteractionMode =
       startWorld: Point;
       origElements: Map<string, BoardElement>;
       moved: boolean;
+      clickedId?: string;
+      shiftKey?: boolean;
     }
   | {
       type: 'resize';
@@ -709,14 +722,7 @@ export default function App() {
           )
         );
       } else {
-        const isMultiline = /\\\\|\\begin\{/.test(data.latex);
-        const estW = Math.round(
-          Math.min(640, Math.max(220, data.latex.length * (data.fontSize * 0.36) + 90))
-        );
-        const estH = Math.max(
-          isMultiline ? 120 : 68,
-          Math.round(data.fontSize * (isMultiline ? 4.4 : 2.8))
-        );
+        const { width: estW, height: estH } = estimateFormulaSize(data.latex, data.fontSize);
         const pos = formulaModal.insertPos
           ? {
               x: Math.round(formulaModal.insertPos.x - estW / 2),
@@ -747,6 +753,149 @@ export default function App() {
       setFormulaModal({ open: false, mode: 'formula', editingElement: null, insertPos: null });
     },
     [formulaModal, commitElements, findSmartInsertPosition, nextZIndex]
+  );
+
+  // Insert or replace a compound equation directly as separate Formula blocks
+  const handleSubmitSplitFormula = useCallback(
+    (data: {
+      expressions: string[];
+      fontSize: number;
+      color: string;
+      backgroundColor: string;
+      sourceTool: 'formula' | 'latex';
+    }) => {
+      const parts = data.expressions.filter((p) => p.trim().length > 0);
+      if (parts.length === 0) return;
+
+      const sizes = parts.map((expr) => estimateFormulaSize(expr, data.fontSize));
+      const maxW = sizes.reduce((m, s) => Math.max(m, s.width), 180);
+      const editingEl = formulaModal.editingElement;
+      const startPos = editingEl
+        ? { x: editingEl.x, y: editingEl.y }
+        : formulaModal.insertPos
+          ? {
+              x: Math.round(formulaModal.insertPos.x - maxW / 2),
+              y: Math.round(formulaModal.insertPos.y - sizes[0].height / 2),
+            }
+          : findSmartInsertPosition(maxW, sizes[0].height);
+
+      let z = nextZIndex();
+      let cursorY = startPos.y;
+      const created: FormulaElement[] = parts.map((expr, idx) => {
+        const sz = sizes[idx];
+        const el: FormulaElement = {
+          id: createId('formula'),
+          type: 'formula',
+          x: startPos.x,
+          y: cursorY,
+          width: sz.width,
+          height: sz.height,
+          rotation: 0,
+          zIndex: z++,
+          locked: false,
+          opacity: 1,
+          latex: expr,
+          sourceTool: data.sourceTool,
+          fontSize: data.fontSize,
+          color: data.color,
+          backgroundColor: data.backgroundColor,
+        };
+        cursorY += sz.height + 18;
+        return el;
+      });
+
+      if (editingEl) {
+        commitElements((prev) => [
+          ...prev.filter((el) => el.id !== editingEl.id),
+          ...created,
+        ]);
+      } else {
+        commitElements((prev) => [...prev, ...created]);
+      }
+      setSelectedIds(created.map((c) => c.id));
+      setActiveTool('select');
+      setFormulaModal({ open: false, mode: 'formula', editingElement: null, insertPos: null });
+      showToast(`Уравнение разделено на ${created.length} выражений`);
+    },
+    [formulaModal, commitElements, findSmartInsertPosition, nextZIndex, showToast]
+  );
+
+  // Split an existing Formula / LaTeX block on the board into separate independent blocks
+  const handleSplitFormula = useCallback(
+    (el: FormulaElement) => {
+      if (el.locked) return;
+      const parts = splitLatexExpressions(el.latex);
+      if (parts.length < 2) return;
+
+      // Multi-line systems/environments split vertically; single-line equations/terms split horizontally
+      // so they preserve left-to-right reading order and never overlap lines directly below.
+      const isMultilineSource = /\\\\|\n|\\begin\{/.test(el.latex);
+
+      let z = nextZIndex();
+      let cursorX = el.x;
+      let cursorY = el.y;
+      const created: FormulaElement[] = parts.map((expr) => {
+        const sz = estimateFormulaSize(expr, el.fontSize);
+        const item: FormulaElement = {
+          id: createId('formula'),
+          type: 'formula',
+          x: isMultilineSource ? el.x : cursorX,
+          y: isMultilineSource ? cursorY : el.y,
+          width: sz.width,
+          height: sz.height,
+          rotation: 0,
+          zIndex: z++,
+          locked: false,
+          opacity: el.opacity,
+          latex: expr,
+          sourceTool: el.sourceTool,
+          fontSize: el.fontSize,
+          color: el.color,
+          backgroundColor: el.backgroundColor,
+        };
+        if (isMultilineSource) {
+          cursorY += sz.height + 18;
+        } else {
+          cursorX += sz.width + 20;
+        }
+        return item;
+      });
+
+      commitElements((prev) => [...prev.filter((item) => item.id !== el.id), ...created]);
+      setSelectedIds(created.map((c) => c.id));
+      showToast(`Уравнение разделено на ${created.length} выражений`);
+    },
+    [commitElements, nextZIndex, showToast]
+  );
+
+  // Split a multi-function GraphWidget into separate single-function GraphWidgets
+  const handleSplitGraph = useCallback(
+    (el: GraphElement) => {
+      if (el.locked || el.functions.length < 2) return;
+
+      let z = nextZIndex();
+      const gap = 24;
+      const cols = 2;
+      const created: GraphElement[] = el.functions.map((fn, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        return {
+          ...el,
+          id: createId('graph'),
+          x: el.x + col * (el.width + gap),
+          y: el.y + row * (el.height + gap),
+          rotation: 0,
+          zIndex: z++,
+          locked: false,
+          functions: [{ ...fn, id: createId('fn'), visible: true }],
+        };
+      });
+
+      commitElements((prev) => [...prev.filter((item) => item.id !== el.id), ...created]);
+      setSelectedIds(created.map((c) => c.id));
+      showToast(`График разделён на ${created.length} функций`);
+    },
+    [commitElements, nextZIndex, showToast]
   );
 
   // Commit in-progress curve/polyline
@@ -853,29 +1002,38 @@ export default function App() {
         return;
       }
 
-      // Single-key tool shortcuts (supporting both Latin and Russian keyboard layouts!)
-      const code = e.code;
-      if (!mod && !e.altKey) {
-        if (code === 'KeyV') setActiveTool('select');
-        else if (code === 'KeyH') setActiveTool('hand');
-        else if (code === 'KeyE') setActiveTool('eraser');
-        else if (code === 'KeyP') setActiveTool('pen');
-        else if (code === 'KeyM') setActiveTool('marker');
-        else if (code === 'KeyL') setActiveTool('line');
-        else if (code === 'KeyA') setActiveTool('arrow');
-        else if (code === 'KeyC') setActiveTool('curve');
-        else if (code === 'KeyS') setActiveTool('shape');
-        else if (code === 'KeyT') setActiveTool('text');
-        else if (code === 'KeyF') {
-          setFormulaModal({ open: true, mode: 'formula', editingElement: null, insertPos: null });
-        } else if (code === 'KeyX') {
-          setFormulaModal({ open: true, mode: 'latex', editingElement: null, insertPos: null });
-        } else if (code === 'KeyG') {
-          handleAddGraphWidget();
-        } else if (e.key === '=' || e.key === '+') {
-          handleZoomIn();
-        } else if (e.key === '-') {
-          handleZoomOut();
+      // Single-key tool & preset shortcuts (supporting both Latin and Russian keyboard layouts!)
+      const modalOpen =
+        formulaModal.open || videoModalOpen || Boolean(pdfHandle) || settingsOpen || hotkeysOpen;
+      if (!modalOpen) {
+        const singleAction = matchSingleKeyShortcut(e);
+        if (singleAction) {
+          if (singleAction.type === 'tool') {
+            setActiveTool(singleAction.tool);
+            if (singleAction.tool !== 'select') setSelectedIds([]);
+          } else if (singleAction.type === 'preset') {
+            const preset = penPresets[singleAction.index];
+            if (preset) {
+              setActivePresetId(preset.id);
+              setActiveTool(preset.tool);
+              setStrokeColor(preset.color);
+              setStrokeWidth(preset.width);
+              setLineStyle(preset.lineStyle);
+              setSelectedIds([]);
+            }
+          } else if (singleAction.type === 'formula') {
+            e.preventDefault();
+            setFormulaModal({ open: true, mode: 'formula', editingElement: null, insertPos: null });
+          } else if (singleAction.type === 'latex') {
+            e.preventDefault();
+            setFormulaModal({ open: true, mode: 'latex', editingElement: null, insertPos: null });
+          } else if (singleAction.type === 'graph') {
+            handleAddGraphWidget();
+          } else if (singleAction.type === 'zoom-in') {
+            handleZoomIn();
+          } else if (singleAction.type === 'zoom-out') {
+            handleZoomOut();
+          }
         }
       }
     };
@@ -928,6 +1086,7 @@ export default function App() {
     commitActiveCurve,
     commitElements,
     elements,
+    formulaModal.open,
     handleAddGraphWidget,
     handleDeleteSelected,
     handleDuplicateSelected,
@@ -935,10 +1094,15 @@ export default function App() {
     handleUndo,
     handleZoomIn,
     handleZoomOut,
+    hotkeysOpen,
     insertImageFile,
     nextZIndex,
+    pdfHandle,
+    penPresets,
     selectedIds,
+    settingsOpen,
     showToast,
+    videoModalOpen,
   ]);
 
   // Render high-DPI Canvas layers (Base: Grid + Images/PDF; Upper: Vector Ink + Shapes + Draft)
@@ -1072,11 +1236,11 @@ export default function App() {
   ]);
 
   // Pointer helpers
-  const getStageRelativePos = (clientX: number, clientY: number): Point => {
+  const getStageRelativePos = useCallback((clientX: number, clientY: number): Point => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return { x: clientX, y: clientY };
     return { x: clientX - rect.left, y: clientY - rect.top };
-  };
+  }, []);
 
   const applySnap = (pt: Point): Point => {
     const { snapToGrid, gridSize } = activeBoard.settings;
@@ -1233,6 +1397,8 @@ export default function App() {
           startWorld: worldPt,
           origElements,
           moved: false,
+          clickedId: hit.id,
+          shiftKey: e.shiftKey,
         };
       } else {
         setSelectedIds([]);
@@ -1510,6 +1676,13 @@ export default function App() {
     const mode = interactionRef.current;
     interactionRef.current = { type: 'none' };
 
+    if (mode.type === 'move') {
+      if (!mode.moved && !mode.shiftKey && mode.clickedId) {
+        setSelectedIds((prev) => (prev.length > 1 ? [mode.clickedId!] : prev));
+      }
+      return;
+    }
+
     if (mode.type === 'draw-stroke') {
       const bounds = computePointsBounds(
         mode.draft.points,
@@ -1570,72 +1743,114 @@ export default function App() {
     setCamera((c) => zoomAtPoint(c, c.zoom * factor, rel.x, rel.y));
   };
 
-  // Widget layer callbacks for move/resize/rotate
-  const handleStartMoveFromWidget = (e: React.PointerEvent, id: string) => {
-    const rel = getStageRelativePos(e.clientX, e.clientY);
-    const worldPt = screenToWorld(rel.x, rel.y, camera);
-    const nextSel = e.shiftKey
-      ? selectedIds.includes(id)
-        ? selectedIds.filter((s) => s !== id)
-        : [...selectedIds, id]
-      : selectedIds.includes(id)
-        ? selectedIds
-        : [id];
-    setSelectedIds(nextSel);
-    const origElements = new Map<string, BoardElement>();
-    elements.forEach((el) => {
-      if (nextSel.includes(el.id)) origElements.set(el.id, el);
+  // Widget layer callbacks for move/resize/rotate (memoized so ink drawing skips widget re-renders)
+  const handleSelectElement = useCallback((id: string, additive: boolean) => {
+    setSelectedIds((prev) =>
+      additive
+        ? prev.includes(id)
+          ? prev.filter((x) => x !== id)
+          : [...prev, id]
+        : [id]
+    );
+  }, []);
+
+  const handleUpdateElement = useCallback(
+    (updated: BoardElement) => {
+      updateActiveBoard((b) => ({
+        ...b,
+        elements: b.elements.map((el) => (el.id === updated.id ? updated : el)),
+      }));
+    },
+    [updateActiveBoard]
+  );
+
+  const handleFinishTextEdit = useCallback(() => setEditingTextId(null), []);
+  const handleStartTextEdit = useCallback((id: string) => setEditingTextId(id), []);
+  const handleEditFormula = useCallback((el: FormulaElement) => {
+    setFormulaModal({
+      open: true,
+      mode: el.sourceTool,
+      editingElement: el,
+      insertPos: null,
     });
-    // Do not call setPointerCapture here so native dblclick reaches formula & text widgets cleanly
-    interactionRef.current = {
-      type: 'move',
-      startWorld: worldPt,
-      origElements,
-      moved: false,
-    };
-  };
+  }, []);
 
-  const handleStartResize = (e: React.PointerEvent, dir: ResizeHandleDir) => {
-    const selected = elements.filter((el) => selectedIds.includes(el.id));
-    const selBox = mergeBounds(selected.map(getElementBounds));
-    if (!selBox) return;
-    const rel = getStageRelativePos(e.clientX, e.clientY);
-    const worldPt = screenToWorld(rel.x, rel.y, camera);
-    const origElements = new Map<string, BoardElement>();
-    selected.forEach((el) => origElements.set(el.id, el));
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), elements]);
-    setFuture([]);
-    stageRef.current?.setPointerCapture(e.pointerId);
-    interactionRef.current = {
-      type: 'resize',
-      dir,
-      startWorld: worldPt,
-      origSelectionBox: selBox,
-      origElements,
-    };
-  };
+  const handleStartMoveFromWidget = useCallback(
+    (e: React.PointerEvent, id: string) => {
+      const rel = getStageRelativePos(e.clientX, e.clientY);
+      const worldPt = screenToWorld(rel.x, rel.y, camera);
+      const nextSel = e.shiftKey
+        ? selectedIds.includes(id)
+          ? selectedIds.filter((s) => s !== id)
+          : [...selectedIds, id]
+        : selectedIds.includes(id)
+          ? selectedIds
+          : [id];
+      setSelectedIds(nextSel);
+      const origElements = new Map<string, BoardElement>();
+      elements.forEach((el) => {
+        if (nextSel.includes(el.id)) origElements.set(el.id, el);
+      });
+      // Do not call setPointerCapture here so native dblclick reaches formula & text widgets cleanly
+      interactionRef.current = {
+        type: 'move',
+        startWorld: worldPt,
+        origElements,
+        moved: false,
+        clickedId: id,
+        shiftKey: e.shiftKey,
+      };
+    },
+    [camera, elements, getStageRelativePos, selectedIds]
+  );
 
-  const handleStartRotate = (e: React.PointerEvent) => {
-    if (selectedIds.length !== 1) return;
-    const target = elements.find((el) => el.id === selectedIds[0]);
-    if (!target || target.locked) return;
-    const box = getElementBounds(target);
-    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    const rel = getStageRelativePos(e.clientX, e.clientY);
-    const worldPt = screenToWorld(rel.x, rel.y, camera);
-    const startAngle =
-      (Math.atan2(worldPt.y - center.y, worldPt.x - center.x) * 180) / Math.PI;
-    setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), elements]);
-    setFuture([]);
-    stageRef.current?.setPointerCapture(e.pointerId);
-    interactionRef.current = {
-      type: 'rotate',
-      center,
-      startAngle,
-      origRotation: target.rotation,
-      elementId: target.id,
-    };
-  };
+  const handleStartResize = useCallback(
+    (e: React.PointerEvent, dir: ResizeHandleDir) => {
+      const selected = elements.filter((el) => selectedIds.includes(el.id));
+      const selBox = mergeBounds(selected.map(getElementBounds));
+      if (!selBox) return;
+      const rel = getStageRelativePos(e.clientX, e.clientY);
+      const worldPt = screenToWorld(rel.x, rel.y, camera);
+      const origElements = new Map<string, BoardElement>();
+      selected.forEach((el) => origElements.set(el.id, el));
+      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), elements]);
+      setFuture([]);
+      stageRef.current?.setPointerCapture(e.pointerId);
+      interactionRef.current = {
+        type: 'resize',
+        dir,
+        startWorld: worldPt,
+        origSelectionBox: selBox,
+        origElements,
+      };
+    },
+    [camera, elements, getStageRelativePos, selectedIds]
+  );
+
+  const handleStartRotate = useCallback(
+    (e: React.PointerEvent) => {
+      if (selectedIds.length !== 1) return;
+      const target = elements.find((el) => el.id === selectedIds[0]);
+      if (!target || target.locked) return;
+      const box = getElementBounds(target);
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const rel = getStageRelativePos(e.clientX, e.clientY);
+      const worldPt = screenToWorld(rel.x, rel.y, camera);
+      const startAngle =
+        (Math.atan2(worldPt.y - center.y, worldPt.x - center.x) * 180) / Math.PI;
+      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), elements]);
+      setFuture([]);
+      stageRef.current?.setPointerCapture(e.pointerId);
+      interactionRef.current = {
+        type: 'rotate',
+        center,
+        startAngle,
+        origRotation: target.rotation,
+        elementId: target.id,
+      };
+    },
+    [camera, elements, getStageRelativePos, selectedIds]
+  );
 
   // Board management handlers
   const handleCreateBoard = () => {
@@ -1918,34 +2133,16 @@ export default function App() {
           editingTextId={editingTextId}
           highlightedId={highlightedId}
           marqueeBox={marqueeBox}
-          onSelectElement={(id, additive) => {
-            setSelectedIds((prev) =>
-              additive
-                ? prev.includes(id)
-                  ? prev.filter((x) => x !== id)
-                  : [...prev, id]
-                : [id]
-            );
-          }}
+          onSelectElement={handleSelectElement}
           onStartMoveSelected={handleStartMoveFromWidget}
           onStartResize={handleStartResize}
           onStartRotate={handleStartRotate}
-          onUpdateElement={(updated) => {
-            updateActiveBoard((b) => ({
-              ...b,
-              elements: b.elements.map((el) => (el.id === updated.id ? updated : el)),
-            }));
-          }}
-          onFinishTextEdit={() => setEditingTextId(null)}
-          onStartTextEdit={(id) => setEditingTextId(id)}
-          onEditFormula={(el) =>
-            setFormulaModal({
-              open: true,
-              mode: el.sourceTool,
-              editingElement: el,
-              insertPos: null,
-            })
-          }
+          onUpdateElement={handleUpdateElement}
+          onFinishTextEdit={handleFinishTextEdit}
+          onStartTextEdit={handleStartTextEdit}
+          onEditFormula={handleEditFormula}
+          onSplitFormula={handleSplitFormula}
+          onSplitGraph={handleSplitGraph}
           onDeleteSelected={handleDeleteSelected}
           onDuplicateSelected={handleDuplicateSelected}
           onBringToFront={handleBringToFront}
@@ -2046,6 +2243,7 @@ export default function App() {
         }
         onSwitchMode={(m) => setFormulaModal((prev) => ({ ...prev, mode: m }))}
         onSubmit={handleSubmitFormula}
+        onSubmitSplit={handleSubmitSplitFormula}
       />
 
       <VideoInsertModal

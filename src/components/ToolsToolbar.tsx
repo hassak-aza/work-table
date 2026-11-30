@@ -253,7 +253,7 @@ export const ToolsToolbar: React.FC<ToolsToolbarProps> = ({
         <button
           type="button"
           onClick={() => onSelectTool('pen')}
-          title="Ручка — свободное рисование (P)"
+          title="Ручка — свободное рисование (F)"
           aria-label="Ручка"
           className={toolBtnClass(activeTool === 'pen')}
         >
@@ -461,7 +461,7 @@ export const ToolsToolbar: React.FC<ToolsToolbarProps> = ({
         <button
           type="button"
           onClick={onOpenFormulaModal}
-          title="Визуальный редактор формул (F)"
+          title="Визуальный редактор формул (J)"
           aria-label="Редактор формул"
           className={`${toolBtnClass(activeTool === 'formula')} px-2 font-serif text-sm italic font-bold`}
         >
@@ -534,8 +534,9 @@ export const ToolsToolbar: React.FC<ToolsToolbarProps> = ({
             РУЧКИ
           </span>
           <div className="flex items-center gap-1 rounded-md bg-black/25 p-1">
-            {penPresets.map((preset) => {
+            {penPresets.map((preset, idx) => {
               const isSelected = activePresetId === preset.id;
+              const hotkeyNum = idx < 5 ? idx + 1 : null;
               return (
                 <div key={preset.id} className="relative flex items-center">
                   <button
@@ -546,8 +547,10 @@ export const ToolsToolbar: React.FC<ToolsToolbarProps> = ({
                       setEditingPresetId(preset.id);
                       setOpenPopover('preset');
                     }}
-                    title={`${preset.name} (${preset.width} пикс.) — ПКМ для настройки`}
+                    title={`${preset.name}${hotkeyNum ? ` (${hotkeyNum})` : ''} — ${preset.width} пикс. · ПКМ для настройки`}
                     aria-label={preset.name}
+                    aria-pressed={isSelected}
+                    data-preset-index={hotkeyNum ?? undefined}
                     className={`group relative flex h-7 w-7 items-center justify-center rounded transition-transform ${
                       isSelected
                         ? 'bg-white/18 ring-2 ring-sky-400'
@@ -563,6 +566,11 @@ export const ToolsToolbar: React.FC<ToolsToolbarProps> = ({
                         opacity: preset.tool === 'marker' ? 0.65 : 1,
                       }}
                     />
+                    {hotkeyNum && (
+                      <span className="pointer-events-none absolute -bottom-0.5 right-0.5 font-mono text-[8px] font-bold leading-none text-slate-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">
+                        {hotkeyNum}
+                      </span>
+                    )}
                   </button>
                 </div>
               );

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import { AlertCircle, Check, Sparkles, X } from 'lucide-react';
+import { AlertCircle, Check, Sparkles, Split, X } from 'lucide-react';
 import {
   FORMULA_CATEGORIES,
   cleanLatexInput,
   translateKatexError,
 } from '../utils/latexUtils';
+import { splitLatexExpressions } from '../utils/splitExpressions';
 
 interface FormulaModalProps {
   open: boolean;
@@ -19,6 +20,13 @@ interface FormulaModalProps {
   onSwitchMode: (mode: 'formula' | 'latex') => void;
   onSubmit: (data: {
     latex: string;
+    fontSize: number;
+    color: string;
+    backgroundColor: string;
+    sourceTool: 'formula' | 'latex';
+  }) => void;
+  onSubmitSplit?: (data: {
+    expressions: string[];
     fontSize: number;
     color: string;
     backgroundColor: string;
@@ -56,6 +64,7 @@ export const FormulaModal: React.FC<FormulaModalProps> = ({
   onClose,
   onSwitchMode,
   onSubmit,
+  onSubmitSplit,
 }) => {
   const [rawInput, setRawInput] = useState(initialLatex);
   const [fontSize, setFontSize] = useState(initialFontSize);
@@ -75,6 +84,7 @@ export const FormulaModal: React.FC<FormulaModalProps> = ({
   }, [open, initialLatex, initialFontSize, initialColor, initialBg]);
 
   const cleaned = useMemo(() => cleanLatexInput(rawInput), [rawInput]);
+  const splitParts = useMemo(() => splitLatexExpressions(cleaned), [cleaned]);
   const wrappersStripped = useMemo(
     () => rawInput.trim().length > 0 && cleaned !== rawInput.trim(),
     [rawInput, cleaned]
@@ -415,7 +425,7 @@ export const FormulaModal: React.FC<FormulaModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/10 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-3">
           <span className="text-[11px] text-slate-400">
             Быстрая вставка: Ctrl + Enter
           </span>
@@ -427,6 +437,26 @@ export const FormulaModal: React.FC<FormulaModalProps> = ({
             >
               Отмена
             </button>
+            {onSubmitSplit && splitParts.length >= 2 && (
+              <button
+                type="button"
+                disabled={!cleaned || Boolean(previewResult.error)}
+                onClick={() =>
+                  onSubmitSplit({
+                    expressions: splitParts,
+                    fontSize,
+                    color,
+                    backgroundColor,
+                    sourceTool: mode,
+                  })
+                }
+                title="Вставить каждую часть как отдельный независимый блок на доске"
+                className="flex items-center gap-1.5 rounded-md border border-sky-400/50 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Split className="h-3.5 w-3.5" />
+                <span>Разделить ({splitParts.length})</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={!cleaned || Boolean(previewResult.error)}

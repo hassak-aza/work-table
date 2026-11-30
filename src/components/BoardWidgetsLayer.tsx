@@ -14,6 +14,7 @@ import {
   Italic,
   Lock,
   RotateCw,
+  Split,
   Trash2,
   Unlock,
   Video as VideoIcon,
@@ -32,6 +33,7 @@ import type {
 } from '../types/board';
 import { formatFileSizeRu } from '../utils/storage';
 import { getElementBounds, mergeBounds, worldToScreen } from '../utils/geometry';
+import { splitLatexExpressions } from '../utils/splitExpressions';
 import { GraphWidget } from './GraphWidget';
 
 export type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -52,6 +54,8 @@ interface BoardWidgetsLayerProps {
   onFinishTextEdit: () => void;
   onStartTextEdit: (id: string) => void;
   onEditFormula: (el: FormulaElement) => void;
+  onSplitFormula: (el: FormulaElement) => void;
+  onSplitGraph: (el: GraphElement) => void;
   onDeleteSelected: () => void;
   onDuplicateSelected: () => void;
   onBringToFront: () => void;
@@ -104,7 +108,7 @@ const FormulaBlockContent: React.FC<{ el: FormulaElement }> = React.memo(({ el }
   );
 });
 
-const FileCardContent: React.FC<{ el: FileElement; interactive: boolean }> = ({
+const FileCardContent: React.FC<{ el: FileElement; interactive: boolean }> = React.memo(({
   el,
   interactive,
 }) => {
@@ -173,9 +177,9 @@ const FileCardContent: React.FC<{ el: FileElement; interactive: boolean }> = ({
       )}
     </div>
   );
-};
+});
 
-const VideoCardContent: React.FC<{ el: VideoElement; interactive: boolean }> = ({
+const VideoCardContent: React.FC<{ el: VideoElement; interactive: boolean }> = React.memo(({
   el,
   interactive,
 }) => {
@@ -212,9 +216,9 @@ const VideoCardContent: React.FC<{ el: VideoElement; interactive: boolean }> = (
       </div>
     </div>
   );
-};
+});
 
-export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
+export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = React.memo(({
   elements,
   camera,
   activeTool,
@@ -230,6 +234,8 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
   onFinishTextEdit,
   onStartTextEdit,
   onEditFormula,
+  onSplitFormula,
+  onSplitGraph,
   onDeleteSelected,
   onDuplicateSelected,
   onBringToFront,
@@ -263,6 +269,11 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
 
   const singleSelected = selectedElements.length === 1 ? selectedElements[0] : null;
   const anyLocked = selectedElements.some((el) => el.locked);
+
+  const singleFormulaSplitCount = useMemo(() => {
+    if (!singleSelected || singleSelected.type !== 'formula') return 0;
+    return splitLatexExpressions(singleSelected.latex).length;
+  }, [singleSelected]);
 
   // Only allow DOM pointer interactions when Select or Text tool is active (so pen/marker/shapes draw smoothly right over widgets!)
   const widgetsInteractive = activeTool === 'select' || activeTool === 'text';
@@ -401,7 +412,7 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
                   <GraphWidget
                     element={el}
                     interactive={widgetsInteractive}
-                    onUpdate={(updated: GraphElement) => onUpdateElement(updated)}
+                    onUpdate={onUpdateElement}
                   />
                 )}
 
@@ -624,7 +635,7 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
                   </>
                 )}
 
-                {/* Formula edit button */}
+                {/* Formula edit & split buttons */}
                 {singleSelected?.type === 'formula' && !singleSelected.locked && (
                   <>
                     <button
@@ -637,9 +648,40 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
                       <Edit3 className="h-3 w-3" />
                       <span>Изменить</span>
                     </button>
+                    {singleFormulaSplitCount >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => onSplitFormula(singleSelected)}
+                        title={`Разделить уравнение на ${singleFormulaSplitCount} отдельных выражений`}
+                        aria-label="Разделить уравнение на выражения"
+                        className="flex h-6 items-center gap-1 rounded bg-white/10 px-2 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"
+                      >
+                        <Split className="h-3 w-3" />
+                        <span>Разделить ({singleFormulaSplitCount})</span>
+                      </button>
+                    )}
                     <div className="h-4 w-px bg-white/15" />
                   </>
                 )}
+
+                {/* Graph split button when graph contains 2+ functions */}
+                {singleSelected?.type === 'graph' &&
+                  !singleSelected.locked &&
+                  singleSelected.functions.length >= 2 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onSplitGraph(singleSelected)}
+                        title="Разделить функции на отдельные графики"
+                        aria-label="Разделить график на отдельные функции"
+                        className="flex h-6 items-center gap-1 rounded bg-white/10 px-2 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"
+                      >
+                        <Split className="h-3 w-3" />
+                        <span>Разделить ({singleSelected.functions.length})</span>
+                      </button>
+                      <div className="h-4 w-px bg-white/15" />
+                    </>
+                  )}
 
                 <button
                   type="button"
@@ -695,4 +737,4 @@ export const BoardWidgetsLayer: React.FC<BoardWidgetsLayerProps> = ({
       </div>
     </>
   );
-};
+});

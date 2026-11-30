@@ -12,7 +12,8 @@ import { cleanLatexInput, translateKatexError } from './latexUtils';
 import { compileMathExpression, evaluateExpression } from './mathEval';
 import { parseVideoEmbedUrl } from './videoUtils';
 import { formatFileSizeRu, parseBoardFromJson, serializeBoardToJson, createNewBoard } from './storage';
-import { matchCtrlShortcut } from './shortcuts';
+import { matchCtrlShortcut, matchSingleKeyShortcut } from './shortcuts';
+import { splitLatexExpressions, splitMathFunctionExpression } from './splitExpressions';
 import type { StrokeElement } from '../types/board';
 
 test('world <-> screen coordinates roundtrip accurately under pan and zoom', () => {
@@ -148,4 +149,63 @@ test('matchCtrlShortcut handles Ctrl+Z and Ctrl+Y on both English and Russian la
     'redo'
   );
 });
+
+test('splitLatexExpressions splits systems, aligned blocks, equations, and additive terms safely', () => {
+  assert.deepEqual(
+    splitLatexExpressions('\\begin{cases} x + y = 5 \\\\ 2x - y = 1 \\end{cases}'),
+    ['x + y = 5', '2x - y = 1']
+  );
+  assert.deepEqual(
+    splitLatexExpressions('\\begin{aligned} (a+b)^2 &= a^2 + 2ab + b^2 \\\\ &= c^2 \\end{aligned}'),
+    ['(a+b)^2 = a^2 + 2ab + b^2', '= c^2']
+  );
+  assert.deepEqual(splitLatexExpressions('x + y = 5; x - y = 1'), ['x + y = 5', 'x - y = 1']);
+  assert.deepEqual(splitLatexExpressions('a = b = c'), ['a', 'b', 'c']);
+  assert.deepEqual(splitLatexExpressions('\\frac{a+b}{c} = d'), ['\\frac{a+b}{c}', 'd']);
+  assert.deepEqual(splitLatexExpressions('x^2 - 4x + 3'), ['x^2', '-4x', '3']);
+  assert.deepEqual(splitLatexExpressions('\\frac{a+b}{c}'), ['\\frac{a+b}{c}']);
+});
+
+test('splitMathFunctionExpression splits semicolons, equations (LHS=RHS), and additive terms', () => {
+  assert.deepEqual(splitMathFunctionExpression('sin(x); cos(x); 2*x'), ['sin(x)', 'cos(x)', '2*x']);
+  assert.deepEqual(splitMathFunctionExpression('x^2 - 4 = 2*x - 1'), ['x^2 - 4', '2*x - 1']);
+  assert.deepEqual(splitMathFunctionExpression('y = 2*x + 1'), ['2*x', '1']);
+  const terms = splitMathFunctionExpression('x^2 - 4*x + 3');
+  assert.deepEqual(terms, ['x^2', '-4*x', '3']);
+  // Verify split terms sum back to original function value at x = 2
+  const sumAt2 = terms.reduce((acc, expr) => acc + evaluateExpression(expr, 2), 0);
+  assert.equal(sumAt2, evaluateExpression('x^2 - 4*x + 3', 2));
+  assert.deepEqual(splitMathFunctionExpression('sin(x + 1)'), ['sin(x + 1)']);
+});
+
+test('matchSingleKeyShortcut binds F to pen, J to formulas, and 1-5 to pen presets on EN and RU layouts', () => {
+  assert.deepEqual(
+    matchSingleKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, key: 'f', code: 'KeyF' }),
+    { type: 'tool', tool: 'pen' }
+  );
+  assert.deepEqual(
+    matchSingleKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, key: 'а', code: 'KeyF' }),
+    { type: 'tool', tool: 'pen' }
+  );
+  assert.deepEqual(
+    matchSingleKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, key: 'j', code: 'KeyJ' }),
+    { type: 'formula' }
+  );
+  assert.deepEqual(
+    matchSingleKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, key: 'о', code: 'KeyJ' }),
+    { type: 'formula' }
+  );
+  for (let i = 1; i <= 5; i++) {
+    assert.deepEqual(
+      matchSingleKeyShortcut({ ctrlKey: false, metaKey: false, shiftKey: false, key: String(i), code: `Digit${i}` }),
+      { type: 'preset', index: i - 1 }
+    );
+  }
+  assert.equal(
+    matchSingleKeyShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, key: 'f', code: 'KeyF' }),
+    null
+  );
+});
+
+
 
