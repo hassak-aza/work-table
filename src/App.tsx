@@ -82,6 +82,7 @@ import {
   renderPdfPageHighRes,
   type LoadedPdfHandle,
 } from './utils/pdfUtils';
+import { matchCtrlShortcut } from './utils/shortcuts';
 
 const MAX_HISTORY = 60;
 
@@ -361,30 +362,26 @@ export default function App() {
     [elements, getViewportCenterWorld]
   );
 
-  // Undo / Redo
+  // Undo / Redo (clean non-nested state updates so rapid Ctrl+Z / Ctrl+Y always stay in sync)
   const handleUndo = useCallback(() => {
-    setPast((prevPast) => {
-      if (prevPast.length === 0) return prevPast;
-      const previousElements = prevPast[prevPast.length - 1];
-      setFuture((f) => [activeBoard.elements, ...f.slice(0, MAX_HISTORY - 1)]);
-      updateActiveBoard((b) => ({ ...b, elements: previousElements }));
-      setSelectedIds([]);
-      setEditingTextId(null);
-      return prevPast.slice(0, -1);
-    });
-  }, [activeBoard.elements, updateActiveBoard]);
+    if (past.length === 0) return;
+    const previousElements = past[past.length - 1];
+    setPast((prev) => prev.slice(0, -1));
+    setFuture((prev) => [activeBoard.elements, ...prev.slice(0, MAX_HISTORY - 1)]);
+    updateActiveBoard((b) => ({ ...b, elements: previousElements }));
+    setSelectedIds([]);
+    setEditingTextId(null);
+  }, [past, activeBoard.elements, updateActiveBoard]);
 
   const handleRedo = useCallback(() => {
-    setFuture((prevFuture) => {
-      if (prevFuture.length === 0) return prevFuture;
-      const nextElements = prevFuture[0];
-      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), activeBoard.elements]);
-      updateActiveBoard((b) => ({ ...b, elements: nextElements }));
-      setSelectedIds([]);
-      setEditingTextId(null);
-      return prevFuture.slice(1);
-    });
-  }, [activeBoard.elements, updateActiveBoard]);
+    if (future.length === 0) return;
+    const nextElements = future[0];
+    setFuture((prev) => prev.slice(1));
+    setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), activeBoard.elements]);
+    updateActiveBoard((b) => ({ ...b, elements: nextElements }));
+    setSelectedIds([]);
+    setEditingTextId(null);
+  }, [future, activeBoard.elements, updateActiveBoard]);
 
   // Camera controls
   const setCamera = useCallback(
@@ -799,8 +796,9 @@ export default function App() {
       }
 
       const mod = e.ctrlKey || e.metaKey;
+      const ctrlAction = matchCtrlShortcut(e);
 
-      if (mod && e.key.toLowerCase() === 'f') {
+      if (ctrlAction === 'search') {
         e.preventDefault();
         setSearchOpen((v) => !v);
         return;
@@ -808,17 +806,17 @@ export default function App() {
 
       if (isTypingInInput(e.target)) return;
 
-      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (ctrlAction === 'undo') {
         e.preventDefault();
         handleUndo();
         return;
       }
-      if ((mod && e.key.toLowerCase() === 'y') || (mod && e.shiftKey && e.key.toLowerCase() === 'z')) {
+      if (ctrlAction === 'redo') {
         e.preventDefault();
         handleRedo();
         return;
       }
-      if (mod && e.key.toLowerCase() === 'c') {
+      if (ctrlAction === 'copy') {
         if (selectedIds.length > 0) {
           e.preventDefault();
           const copied = elements.filter((el) => selectedIds.includes(el.id));
@@ -827,7 +825,7 @@ export default function App() {
         }
         return;
       }
-      if (mod && e.key.toLowerCase() === 'd') {
+      if (ctrlAction === 'duplicate') {
         e.preventDefault();
         handleDuplicateSelected();
         return;
@@ -915,11 +913,11 @@ export default function App() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('paste', onPaste);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('paste', onPaste);
     };

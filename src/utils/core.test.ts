@@ -12,6 +12,7 @@ import { cleanLatexInput, translateKatexError } from './latexUtils';
 import { compileMathExpression, evaluateExpression } from './mathEval';
 import { parseVideoEmbedUrl } from './videoUtils';
 import { formatFileSizeRu, parseBoardFromJson, serializeBoardToJson, createNewBoard } from './storage';
+import { matchCtrlShortcut } from './shortcuts';
 import type { StrokeElement } from '../types/board';
 
 test('world <-> screen coordinates roundtrip accurately under pan and zoom', () => {
@@ -124,3 +125,27 @@ test('storage JSON export/import roundtrip and Russian file sizes', () => {
   assert.equal(formatFileSizeRu(512), '512 Б');
   assert.equal(formatFileSizeRu(2048), '2.0 КБ');
 });
+
+test('matchCtrlShortcut handles Ctrl+Z and Ctrl+Y on both English and Russian layouts', () => {
+  assert.equal(
+    matchCtrlShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, key: 'z', code: 'KeyZ' }),
+    'undo'
+  );
+  assert.equal(
+    matchCtrlShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, key: 'я', code: 'KeyZ' }),
+    'undo'
+  );
+  assert.equal(
+    matchCtrlShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, key: 'y', code: 'KeyY' }),
+    'redo'
+  );
+  assert.equal(
+    matchCtrlShortcut({ ctrlKey: true, metaKey: false, shiftKey: false, key: 'н', code: 'KeyY' }),
+    'redo'
+  );
+  assert.equal(
+    matchCtrlShortcut({ ctrlKey: true, metaKey: false, shiftKey: true, key: 'Я', code: 'KeyZ' }),
+    'redo'
+  );
+});
+

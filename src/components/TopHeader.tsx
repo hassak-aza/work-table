@@ -126,7 +126,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </svg>
           </div>
           <span className="hidden text-sm font-bold tracking-tight text-white whitespace-nowrap sm:inline">
-            УрокДоска
+            WORK-TABLE
           </span>
         </div>
 
